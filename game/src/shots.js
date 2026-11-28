@@ -1,78 +1,188 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one starts a fresh world from the seed
-// and plays the real rules forward: the digger walks, digs a shaft down toward the nearest gems and
-// builds a few blocks (the sand falls, as the twist says), so the same seed always gives the same frame.
-import { GEM, LAVA, STEP } from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// Deterministic screenshot stages. The same generated world is dressed with a
+// few real block edits, the player is placed in a real pose, and the normal
+// HUD/screens are shown exactly as they are in play.
 
-/** Hold the controls for `seconds` of play. */
-function play(game, seconds, controls) {
-  for (let t = 0; t < seconds; t += STEP) game.step(STEP, { move: 0, jump: false, slot: -1, dig: false, place: false, mouse: { x: 0, y: 0 }, ...controls });
+import { CONFIG, BLOCK, BLOCK_INFO } from './config.js';
+
+const C = (CONFIG.WORLD.width - 1) / 2;
+
+function top(world, x, z) {
+  return world.topAt(Math.round(x), Math.round(z));
 }
 
-/** Dig straight down under the digger (both columns its body stands on) `depth` tiles, a tile at a time, falling as it goes. */
-function digDown(game, depth) {
-  for (let i = 0; i < depth; i += 1) {
-    const b = game.player.body;
-    const y = Math.floor(b.y + 1.75);
-    game.digAt(Math.floor(b.x), y);
-    game.digAt(Math.floor(b.x + 0.74), y);
-    play(game, 0.3, {});
+function fillLine(world, from, to, type) {
+  const steps = Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1]), Math.abs(to[2] - from[2]));
+  for (let i = 0; i <= steps; i++) {
+    const t = steps === 0 ? 0 : i / steps;
+    world.set(
+      Math.round(from[0] + (to[0] - from[0]) * t),
+      Math.round(from[1] + (to[1] - from[1]) * t),
+      Math.round(from[2] + (to[2] - from[2]) * t),
+      type,
+    );
   }
 }
 
-/** Dig the cells beside the digger, `steps` columns toward `side` (-1 or 1), walking into the gap. */
-function tunnel(game, side, steps) {
-  for (let i = 0; i < steps; i += 1) {
-    const b = game.player.body;
-    const x = Math.floor(b.x + 0.35) + side;
-    const y = Math.floor(b.y + 1.2);
-    game.digAt(x, y);
-    game.digAt(x, y - 1);
-    play(game, 0.1, { move: side });
+function carve(world, x, y, z, radius = 1, depth = 1) {
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = 0; dy < depth; dy++) {
+        if (Math.abs(dx) + Math.abs(dz) > radius + 1) continue;
+        if (world.isBreakable(x + dx, y + dy, z + dz)) world.set(x + dx, y + dy, z + dz, BLOCK.AIR);
+      }
+    }
   }
 }
 
-/**
- * Set `game` to the named scene (start, play or end; any other name is start), returning the best time
- * the screen shows.
- */
-export function stageShot(name, game) {
-  game.reset();
-  if (name !== 'play' && name !== 'end') {
-    game.run.mode = MODE_TITLE;
-    return 0;
+function buildDock(game) {
+  const world = game.world;
+  const baseX = Math.round(C) - 1;
+  const baseZ = Math.round(C) - 2;
+  const surface = top(world, baseX, baseZ);
+  if (surface < 0) return;
+
+  // A little built sky-dock: amber deck, ember pylons, prism canopy.
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      if (Math.abs(dx) === 3 && Math.abs(dz) === 2) continue;
+      world.set(baseX + dx, surface + 1, baseZ + dz, BLOCK.TIMBER);
+    }
   }
-  game.run.mode = MODE_PLAY;
-  play(game, 0.5, {});
-  // Walk to the column above the shallowest gem and dig down to its row, then tunnel to it.
-  const b = game.player.body;
-  const gems = game.world.state.gems.slice().sort((p, q) => p[1] - q[1] || Math.abs(p[0] - b.x) - Math.abs(q[0] - b.x));
-  const [gx, gy] = gems[0];
-  const side = gx > b.x ? 1 : -1;
-  for (let i = 0; i < 400 && Math.floor(game.player.body.x + 0.35) !== gx - side * 3; i += 1) play(game, 0.05, { move: side, jump: true });
-  play(game, 0.6, {});
-  digDown(game, Math.max(0, gy - Math.floor(game.player.body.y + 1.7) + 1));
-  tunnel(game, side, 4);
-  if (game.world.get(gx, gy) === GEM) game.digAt(gx, gy);
-  // Build a short stair back up: dirt, then sand on it, which holds; sand placed over the gap would drop.
-  game.run.slot = 0;
-  const px = Math.floor(game.player.body.x + 0.35) - side;
-  const py = Math.floor(game.player.body.y);
-  game.placeAt(px, py);
-  game.run.slot = 1;
-  game.placeAt(px, py - 1);
-  play(game, 1.2, {});
-  game.run.time += 71;
-  game.run.message = `Gem ${game.run.gems} of 6`;
-  if (name === 'end') {
-    // Head for the nearest lava pool and dig down into it, as a greedy digger does: the run ends in the lava.
-    let lavaX = -1;
-    for (let x = 0; x < game.world.width; x += 1) if (game.world.get(x, game.world.height - 3) === LAVA && (lavaX < 0 || Math.abs(x - game.player.body.x) < Math.abs(lavaX - game.player.body.x))) lavaX = x;
-    const way = lavaX > game.player.body.x ? 1 : -1;
-    for (let i = 0; i < 60 && (lavaX + 0.5 - (game.player.body.x + 0.375)) * way > 0.5; i += 1) tunnel(game, way, 1);
-    for (let i = 0; i < 60 && game.run.mode === MODE_PLAY; i += 1) digDown(game, 1);
-    game.run.time += 40;
+  for (const [dx, dz] of [[-3, -2], [3, -2], [-3, 2], [3, 2]]) {
+    world.set(baseX + dx, surface + 2, baseZ + dz, BLOCK.EMBER);
+    world.set(baseX + dx, surface + 3, baseZ + dz, BLOCK.EMBER);
+    world.set(baseX + dx, surface + 4, baseZ + dz, BLOCK.PRISM);
   }
-  return 0;
+  fillLine(world, [baseX - 3, surface + 4, baseZ - 2], [baseX + 3, surface + 4, baseZ - 2], BLOCK.PRISM);
+  fillLine(world, [baseX - 3, surface + 4, baseZ + 2], [baseX + 3, surface + 4, baseZ + 2], BLOCK.PRISM);
+  for (let dx = -1; dx <= 1; dx++) {
+    world.set(baseX + dx, surface + 5, baseZ, BLOCK.EMBER);
+  }
+  world.set(baseX, surface + 6, baseZ, BLOCK.PRISM);
+
+  // A stair down to a freshly quarried pit beside the dock.
+  for (let i = 0; i < 4; i++) {
+    world.set(baseX - 5 - i, surface + 1 - i, baseZ + 4, i === 3 ? BLOCK.PRISM : BLOCK.STONE);
+  }
+  carve(world, baseX + 6, surface + 1, baseZ + 4, 2, 2);
+  for (let i = 0; i < 3; i++) {
+    world.set(baseX + 6, surface + i, baseZ - 4, BLOCK.PRISM);
+  }
+  world.set(baseX + 7, surface + 1, baseZ - 4, BLOCK.TIMBER);
 }
 
+function hideGems(game, indices) {
+  for (const index of indices) {
+    const gem = game.world.gems[index];
+    if (!gem) continue;
+    game.world.set(gem.x, gem.y, gem.z, BLOCK.AIR);
+    game.world.gemKeys.delete(`${gem.x},${gem.y},${gem.z}`);
+  }
+}
+
+function stageTitle(game) {
+  game.state = 'title';
+  game.selectedIndex = 0;
+  game.stats = { gems: 0, mined: 0, flips: 0, score: 0 };
+  game.hud.showTitle();
+  game.hud.setTitleStats(game.world.blockCount, 0);
+  game.renderer.setHighlight(null);
+  const position = new THREE.Vector3(C + 58, 37, C + 43);
+  const target = new THREE.Vector3(C - 13, 44, C - 5);
+  game.titlePose = { position, target };
+  game.renderer.setFreeCamera(position, target);
+  game.renderer.camera.position.x += Math.sin(game.time) * 0.4;
+  game.titleLocked = true;
+}
+
+function stageGround(game) {
+  game.state = 'playing';
+  game.paused = false;
+  game.hud.showPlaying();
+  game.hud.setSelected(0);
+  game.stats = { gems: 2, mined: 18, flips: 1, score: 2 * CONFIG.SCORE_GEM + 18 * CONFIG.SCORE_MINE };
+  hideGems(game, [4, 5]);
+
+  const x = Math.round(C) + 7.5;
+  const z = Math.round(C) + 15;
+  const surface = top(game.world, x, z);
+  game.player.spawnGround(game.world, { x, z, top: surface });
+  game.player.energy = 82;
+  game.player.lookAt(C - 9, surface + 6.5, C - 6);
+  game.player.pitch += 0.02;
+
+  const px = Math.round(x);
+  const pz = Math.round(z);
+  carve(game.world, px - 5, surface - 1, pz - 7, 1, 2);
+  fillLine(game.world, [px - 10, surface + 1, pz - 3], [px - 10, surface + 3, pz - 3], BLOCK.TIMBER);
+  game.world.set(px - 10, surface + 4, pz - 3, BLOCK.PRISM);
+  game.world.set(px - 11, surface + 1, pz - 3, BLOCK.EMBER);
+  game.world.set(px - 6, surface + 1, pz - 11, BLOCK.PRISM);
+  game.world.set(px - 6, surface + 2, pz - 11, BLOCK.PRISM);
+  game.renderer.buildAll(game.world);
+  game.player.lookAt(C - 9, surface + 6.5, C - 6);
+  game.player.pitch += 0.02;
+  game.syncCamera();
+}
+
+function stageSky(game) {
+  game.state = 'playing';
+  game.paused = false;
+  game.hud.showPlaying();
+  game.hud.setSelected(4);
+  game.stats = { gems: 3, mined: 26, flips: 5, score: 3 * CONFIG.SCORE_GEM + 26 * CONFIG.SCORE_MINE };
+  hideGems(game, [0, 1, 5]);
+
+  const x = Math.round(C) + 15;
+  const z = Math.round(C) + 9;
+  game.player.spawnSky(game.world, x, z);
+  game.player.energy = 58;
+  game.player.pitch = 0.16;
+  game.player.yaw = 1.9;
+  game.player.lookAt(C + 45, CONFIG.GROUND_BASE + 12, C + 28);
+  game.player.pitch *= 0.5;
+  game.syncCamera();
+}
+
+function stageBuild(game) {
+  game.state = 'playing';
+  game.paused = false;
+  game.hud.showPlaying();
+  game.hud.setSelected(3);
+  game.stats = { gems: 4, mined: 43, flips: 3, score: 4 * CONFIG.SCORE_GEM + 43 * CONFIG.SCORE_MINE };
+  hideGems(game, [0, 1, 2, 3]);
+
+  buildDock(game);
+
+  const x = Math.round(C) - 6.5;
+  const z = Math.round(C) + 9;
+  const surface = top(game.world, x, z);
+  game.player.spawnGround(game.world, { x, z, top: surface });
+  game.player.energy = 64;
+  game.player.lookAt(C, surface + 4.4, C - 1);
+  game.player.pitch -= 0.04;
+  game.renderer.buildAll(game.world);
+  game.player.lookAt(C, surface + 4.4, C - 1);
+  game.syncCamera();
+}
+
+export const SHOT_NAMES = ['title', 'ground', 'sky', 'build'];
+
+export function stageShot(game, name) {
+  switch (name) {
+    case 'title':
+      stageTitle(game);
+      break;
+    case 'sky':
+      stageSky(game);
+      break;
+    case 'build':
+      stageBuild(game);
+      break;
+    case 'ground':
+    default:
+      stageGround(game);
+      break;
+  }
+  game.updateHud(true);
+}

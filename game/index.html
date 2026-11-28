@@ -1,16 +1,169 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UPFALL — a gravity-flipped voxel sandbox</title>
+  <meta name="description" content="UPFALL: mine a floating voxel island, flip gravity, and fall upward to claim six sky-gems.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0918'/%3E%3Cpath d='M8 10h16l-8 14z' fill='%236ff5e4'/%3E%3Cpath d='M8 22h16l-8-14z' fill='%23ff6ad5' opacity='.9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
-<script type="module" src="./src/main.js"></script>
+  <canvas id="game-canvas" aria-label="UPFALL voxel world"></canvas>
+  <div class="vignette"></div>
+
+  <div id="hud" class="hud hidden" aria-live="off">
+    <div class="hud-topleft">
+      <div class="mini-brand"><span>UP</span><span>FALL</span></div>
+      <div class="stat-row">
+        <div class="stat-card score-card">
+          <span class="stat-label">SCORE</span>
+          <span id="score-value" class="score-number">0</span>
+        </div>
+        <div class="stat-card gem-card">
+          <div class="gem-line">
+            <span class="gem-icon">◆</span>
+            <span id="gem-value" class="gem-number">0</span>
+            <span class="gem-total">/ 6</span>
+          </div>
+          <span class="stat-label">SKY-GEMS</span>
+        </div>
+      </div>
+      <div id="gem-pips" class="gem-pips"></div>
+    </div>
+
+    <div class="hud-topright">
+      <div id="gravity-card" class="gravity-card">
+        <div class="gravity-icon-wrap">
+          <svg id="gravity-arrow" class="gravity-arrow" viewBox="0 0 48 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="gravity-gradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#7dffe8"></stop>
+                <stop offset="100%" stop-color="#ff6ad5"></stop>
+              </linearGradient>
+            </defs>
+            <path d="M24 4 L42 26 L30 26 L30 44 L18 44 L18 26 L6 26 Z" fill="url(#gravity-gradient)"></path>
+            <path d="M17 52 L24 60 L31 52" fill="none" stroke="#9bffe9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </div>
+        <div class="gravity-copy">
+          <span class="stat-label">GRAVITY</span>
+          <strong id="gravity-label">PULLING DOWN</strong>
+          <span class="gravity-sub">G · FLIP · <b>35</b></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="crosshair" id="crosshair" aria-hidden="true">
+      <span class="cross-line cross-n"></span>
+      <span class="cross-line cross-s"></span>
+      <span class="cross-line cross-e"></span>
+      <span class="cross-line cross-w"></span>
+      <span class="cross-dot"></span>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="energy-card">
+        <div class="energy-head">
+          <span class="stat-label">GRAVITY ENERGY</span>
+          <span class="energy-readout"><b id="energy-value">100</b><small>/100</small></span>
+        </div>
+        <div class="energy-track">
+          <div id="energy-fill" class="energy-fill"></div>
+          <div class="energy-ticks"></div>
+        </div>
+        <div id="energy-note" class="energy-note">FLIP COSTS 35 · RECHARGES WHILE GROUNDED</div>
+      </div>
+      <div id="palette" class="palette" aria-label="Block palette"></div>
+    </div>
+
+    <div class="hud-hint">
+      <span><b>WASD</b> move</span>
+      <span><b>SPACE</b> jump</span>
+      <span><b>LMB</b> mine</span>
+      <span><b>RMB</b> place</span>
+      <span><b>1–5</b> blocks</span>
+      <span><b>R</b> restart</span>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <div id="title-screen" class="screen title-screen">
+    <div class="title-shade"></div>
+    <div class="title-content">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> A VOXEL SANDBOX WITH NOTHING TO STAND ON</div>
+      <h1 class="logo"><span class="logo-up">UP</span><span class="logo-fall">FALL</span></h1>
+      <div class="title-rule"><span></span><i>◆</i><span></span></div>
+      <p class="tagline">The sky is the floor.<br>Mine the island, flip gravity,<br>and bring home six sky-gems.</p>
+      <div class="title-actions">
+        <button id="start-button" class="primary-button">ENTER THE ISLANDS</button>
+        <div class="start-hint">click or press <b>ENTER</b></div>
+      </div>
+      <div class="title-stats">
+        <div><span id="title-blocks">10,429</span><small>voxels</small></div>
+        <div><span>2</span><small>mirrored islands</small></div>
+        <div><span>6</span><small>sky-gems</small></div>
+      </div>
+      <div class="controls-row">
+        <span class="keycap">W</span><span class="keycap">A</span><span class="keycap">S</span><span class="keycap">D</span>
+        <em>move</em>
+        <span class="keycap wide">SPACE</span><em>jump</em>
+        <span class="keycap accent">G</span><em>invert gravity</em>
+      </div>
+    </div>
+
+    <div class="flip-chip">
+      <div class="flip-key">G</div>
+      <div class="flip-copy">
+        <b>FALL UP</b>
+        <span>35 energy</span>
+      </div>
+      <div class="flip-trail"><i></i><i></i><i></i></div>
+    </div>
+
+    <div class="title-footer">AN ORIGINAL VOXEL WORLD · PROCEDURAL ART &amp; SYNTH AUDIO · NO MINECRAFT ASSETS</div>
+  </div>
+
+  <div id="pause-screen" class="screen pause-screen hidden">
+    <div class="pause-card">
+      <span class="result-kicker">WORLD PAUSED</span>
+      <h2>CAUGHT BETWEEN</h2>
+      <p>Click the world to keep building.</p>
+      <button id="resume-button" class="primary-button">RESUME</button>
+    </div>
+  </div>
+
+  <div id="lose-screen" class="screen result-screen hidden">
+    <div class="result-card">
+      <span class="result-kicker danger">THE VOID TOOK YOU</span>
+      <h2>FALLEN OUT</h2>
+      <p>You drifted past the islands. Gravity is a suggestion.<br>The void isn't.</p>
+      <div class="result-grid">
+        <div><span id="lose-score">0</span><small>score</small></div>
+        <div><span id="lose-gems">0/6</span><small>sky-gems</small></div>
+        <div><span id="lose-mined">0</span><small>blocks mined</small></div>
+      </div>
+      <button id="lose-restart" class="primary-button">RISE AGAIN <b>· R</b></button>
+    </div>
+  </div>
+
+  <div id="win-screen" class="screen result-screen hidden">
+    <div class="result-card win-card">
+      <span class="result-kicker">ALL SIX SKY-GEMS RECOVERED</span>
+      <h2>THE SKY IS YOURS</h2>
+      <p>Two islands, one impossible fall.<br>You turned gravity inside out and came back with everything.</p>
+      <div class="result-score"><span id="win-score">0</span><small>FINAL SCORE</small></div>
+      <div class="result-breakdown">
+        <div><span id="win-gems">6</span><small>gems × 300</small></div>
+        <div><span id="win-mined">0</span><small>blocks × 5</small></div>
+        <div><span id="win-gravity">0</span><small>flips</small></div>
+      </div>
+      <button id="win-restart" class="primary-button">BUILD IT AGAIN <b>· R</b></button>
+    </div>
+  </div>
+
+  <script src="./vendor/three.min.js"></script>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
